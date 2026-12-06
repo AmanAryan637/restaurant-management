@@ -14,7 +14,7 @@ const pool = new Pool({
   ssl: { rejectUnauthorized: false }
 });
 
-// Creates the staff table if it does not exist yet
+// Creates the tables if they do not exist yet
 async function createTables() {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS staff (
@@ -24,6 +24,31 @@ async function createTables() {
       role VARCHAR(20) NOT NULL DEFAULT 'staff'
     )
   `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS menu_items (
+      id SERIAL PRIMARY KEY,
+      name VARCHAR(100) NOT NULL,
+      description TEXT,
+      category VARCHAR(50),
+      price NUMERIC(10,2) NOT NULL,
+      available BOOLEAN NOT NULL DEFAULT TRUE
+    )
+  `);
+}
+
+// Checks that the request carries a valid login token
+function requireAuth(req, res, next) {
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7) : null;
+  if (!token) {
+    return res.status(401).json({ status: 'error', message: 'Login required' });
+  }
+  try {
+    req.user = jwt.verify(token, process.env.JWT_SECRET);
+    next();
+  } catch (err) {
+    return res.status(401).json({ status: 'error', message: 'Invalid or expired login' });
+  }
 }
 
 app.get('/api/health', async (req, res) => {
@@ -39,7 +64,8 @@ app.get('/api/health', async (req, res) => {
   }
 });
 
-// Create a staff account
+// ---------- Staff login ----------
+
 app.post('/api/auth/register', async (req, res) => {
   const { username, password, role } = req.body;
   if (!username || !password) {
@@ -61,7 +87,6 @@ app.post('/api/auth/register', async (req, res) => {
   }
 });
 
-// Log in and receive a token
 app.post('/api/auth/login', async (req, res) => {
   const { username, password } = req.body;
   try {
@@ -79,6 +104,76 @@ app.post('/api/auth/login', async (req, res) => {
   } catch (err) {
     console.error('LOGIN ERROR:', err);
     res.status(500).json({ status: 'error', message: 'Login failed' });
+  }
+});
+
+// ---------- Menu management ----------
+
+// List all menu items (public)
+app.get('/api/menu', async (req, res) => {
+  try {
+    const result = await pool.query('SELECT * FROM menu_items ORDER BY id');
+    res.json({ status: 'ok', items: result.rows });
+  } catch (err) {
+    console.error('MENU LIST ERROR:', err);
+    res.status(500).json({ status: 'error', message: 'Could not load menu' });
+  }
+});
+
+// Add a menu item (staff only)
+app.post('/api/menu', requireAuth, async (req, res) => {
+  const { name, description, category, price, available } = req.body;
+  if (!name || price === undefined) {
+    return res.status(400).json({ status: 'error', message: 'Name and price are required' });
+  }
+  try {
+    const result = await pool.query(
+      `INSERT INTO menu_items (name, description, category, price, available)
+       VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+      [name, description || null, category || null, price, available ?? true]
+    );
+    res.status(201).json({ status: 'ok', item: result.rows[0] });
+  } catch (err) {
+    console.error('MENU ADD ERROR:', err);
+    res.status(400).json({ status: 'error', message: 'Could not add menu item' });
+  }
+});
+
+// Edit a menu item (staff only). Send only the fields you want to change.
+app.put('/api/menu/:id', requireAuth, async (req, res) => {
+  const { name, description, category, price, available } = req.body;
+  try {
+    const result = await pool.query(
+      `UPDATE menu_items SET
+         name = COALESCE($1, name),
+         description = COALESCE($2, description),
+         category = COALESCE($3, category),
+         price = COALESCE($4, price),
+         available = COALESCE($5, available)
+       WHERE id = $6 RETURNING *`,
+      [name ?? null, description ?? null, category ?? null, price ?? null, available ?? null, req.params.id]
+    );
+    if (result.rows.length === 0) {
+      return res.status(404).json({ status: 'error', message: 'Menu item not found' });
+    }
+    res.json({ status: 'ok', item: result.rows[0] });
+  } catch (err) {
+    console.error('MENU UPDATE ERROR:', err);
+    res.status(400).json({ status: 'error', message: 'Could not update menu item' });
+  }
+});
+
+// Delete a menu item (staff only)
+app.delete('/api/menu/:id', requireAuth, async (req, res) => {
+  try {
+    const result = await pool.query('DELETE FROM menu_items WHERE id = $1 RETURNING id', [req.params.id]);
+    if (result.rows.length === 0) {
+      return res.status(404).json({ status: 'error', message: 'Menu item not found' });
+    }
+    res.json({ status: 'ok', deletedId: result.rows[0].id });
+  } catch (err) {
+    console.error('MENU DELETE ERROR:', err);
+    res.status(400).json({ status: 'error', message: 'Could not delete menu item' });
   }
 });
 
