@@ -98,7 +98,7 @@ app.post('/api/auth/login', async (req, res) => {
     const token = jwt.sign(
       { id: user.id, username: user.username, role: user.role },
       process.env.JWT_SECRET,
-      { expiresIn: '8h' }
+      { expiresIn: '50h' }
     );
     res.json({ status: 'ok', token, role: user.role });
   } catch (err) {
@@ -176,6 +176,8 @@ app.delete('/api/menu/:id', requireAuth, async (req, res) => {
     res.status(400).json({ status: 'error', message: 'Could not delete menu item' });
   }
 });
+
+app.use(require('./routes/extra'));
 
 const PORT = process.env.PORT || 5000;
 createTables()
