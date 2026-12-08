@@ -180,10 +180,18 @@ app.delete('/api/menu/:id', requireAuth, async (req, res) => {
 app.use(require('./routes/extra'));
 
 const PORT = process.env.PORT || 5000;
-createTables()
-  .then(() => {
-    const PORT = process.env.PORT || 5000;
-    app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
-  })
-  .catch((err) => console.error('TABLE ERROR:', err));
-const PORT = process.env.PORT || 5000;
+
+async function startServer() {
+  try {
+    await createTables();
+
+    app.listen(PORT, () => {
+      console.log(`Server running on port ${PORT}`);
+    });
+  } catch (err) {
+    console.error('DATABASE STARTUP ERROR:', err);
+    process.exit(1);
+  }
+}
+
+startServer();
